@@ -1,0 +1,80 @@
+(async function() {
+    const DB_NAME = "SAPUI5_ProductMock_DB";
+    const STORE_NAME = "ProductEntity";
+    const DOCUMENT_KEY = "ProductFormPayload";
+
+    // ==========================================
+    // HÀM TOÀN CỤC: CẬP NHẬT HOẶC SỬA ĐỔI DỮ LIỆU TRONG DB
+    // ==========================================
+    window.updateProductDB = function(newData = {}) {
+        if (typeof newData !== "object" || newData === null || Array.isArray(newData)) {
+            console.error("[Lỗi Cập nhật] Dữ liệu truyền vào hàm updateProductDB phải là một Object hợp lệ.");
+            return;
+        }
+
+        console.log("[Hạ tầng DB] Mở kết nối IndexedDB để chuẩn bị cập nhật dữ liệu...");
+        const openRequest = indexedDB.open(DB_NAME);
+
+        openRequest.onsuccess = function(e) {
+            const db = e.target.result;
+
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                console.error(`[Lỗi Hệ thống] Không tìm thấy Object Store "${STORE_NAME}". Vui lòng chạy script khởi tạo trước.`);
+                db.close();
+                return;
+            }
+
+            // Bước 1: Đọc dữ liệu hiện tại lên để làm nền (tránh mất các trường không truyền vào)
+            const readTransaction = db.transaction([STORE_NAME], "readonly");
+            const storeRead = readTransaction.objectStore(STORE_NAME);
+            const getReq = storeRead.get(DOCUMENT_KEY);
+
+            getReq.onsuccess = function() {
+                const currentPayload = getReq.result || { id: DOCUMENT_KEY };
+                
+                // Bước 2: Hòa trộn dữ liệu cũ với các trường thay đổi mới (Deep Merge cấp 1)
+                // Ép giữ nguyên khóa định danh chính để không lệch Payload
+                const updatedPayload = {
+                    ...currentPayload,
+                    ...newData,
+                    id: DOCUMENT_KEY 
+                };
+
+                // Bước 3: Khởi tạo Transaction ghi để ghi đè dữ liệu mới xuống
+                const writeTransaction = db.transaction([STORE_NAME], "readwrite");
+                const storeWrite = writeTransaction.objectStore(STORE_NAME);
+                const putReq = storeWrite.put(updatedPayload);
+
+                putReq.onsuccess = function() {
+                    console.log("%c[DB Update] Lệnh put() đã được xếp hàng thực thi thành công.", "color: #facc00;");
+                };
+
+                putReq.onerror = function(err) {
+                    console.error("[DB Update Lỗi] Thao tác put() thất bại:", err.target.error);
+                };
+
+                // Bước 4: Đóng kết nối an toàn khi luồng giao dịch ghi hoàn tất hoàn toàn
+                writeTransaction.oncomplete = function() {
+                    console.log("%c[Hạ tầng DB - Thành công] Đã cập nhật và đồng bộ hóa vĩnh viễn dữ liệu mới vào IndexedDB!", "color: #00ff00; font-weight: bold;");
+                    db.close();
+                };
+
+                writeTransaction.onerror = function(err) {
+                    console.error("[Hạ tầng DB - Lỗi] Giao dịch ghi bị hủy bỏ (Aborted):", err.target.error);
+                    db.close();
+                };
+            };
+
+            getReq.onerror = function(err) {
+                console.error("[Lỗi Đọc Nền] Không thể đọc trạng thái hiện tại dưới DB:", err.target.error);
+                db.close();
+            };
+        };
+
+        openRequest.onerror = function(err) {
+            console.error("[Lỗi Kết nối] Không thể mở kết nối tới IndexedDB:", err.target.error);
+        };
+    };
+
+    console.log("%c[Hệ thống] Hàm cập nhật dữ liệu độc lập `updateProductDB(newData)` đã sẵn sàng!", "color: #facc00; font-weight: bold;");
+})();

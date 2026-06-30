@@ -1,0 +1,564 @@
+(async function() {
+    // ==========================================
+    // 1. SYSTEM CONFIGURATION & COMPREHENSIVE IDENTIFIERS
+    // ==========================================
+    const DB_NAME = "SAPUI5_ProductMock_DB";
+    const STORE_NAME = "ProductEntity";
+    const DOCUMENT_KEY = "ProductFormPayload"; 
+    // Increment version index to force 'onupgradeneeded' configuration matching
+    const DB_VERSION = 2; 
+
+    const targetProductFormData = {
+        "id": DOCUMENT_KEY,
+        "baseUnit": "PC",
+        "division": "10",
+        "duplicationCheckKey": "DUP-KEY-2026",
+        "grossWeight": "7.322",
+        "industrySector": "M",
+        "isBatchManagementRequired": true,
+        "itemCategoryGroup": "NORM",
+        "materialVolume": "0.000",
+        "mdgCustom1": "ZMET",
+        "mdgCustom10": "CUST-10",
+        "mdgCustom11": "CUST-11",
+        "mdgCustom13": "CUST-13",
+        "mdgCustom14": "CUST-14",
+        "mdgCustom2": "CUST-02",
+        "mdgCustom3": "CUST-03",
+        "mdgCustom4": "CUST-04",
+        "mdgCustom5": "CUST-05",
+        "mdgCustom6": "CUST-06",
+        "mdgCustom7": "CUST-07",
+        "mdgCustom8": "CUST-08",
+        "mdgCustom9": "CUST-09",
+        "netWeight": "7.322",
+        "packagingMaterialGroup": "PKG-01",
+        "product": "PROD-8881",
+        "productGroup": "208J0101",
+        "productHierarchy": "JAMMLGOAVFXXXXXX",
+        "productType": "ZMET",
+        "sizeOrDimensionText": "11/16 X 4-13/16 X 187",
+        "volumeUnit": "FT3",
+        "weightUnit": "LB"
+    };
+
+    // Hardened Isolated Seeding Routine
+    function initAndSeedIDB() {
+        return new Promise((resolve, reject) => {
+            // Explicitly pass upgraded version tracking variable
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            
+            request.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                console.log(`[IDB Lifecycle] Upgrade needed. Configuring Schema Version: ${e.newVersion}`);
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    db.createObjectStore(STORE_NAME, { keyPath: "id" });
+                    console.log(`[IDB Lifecycle] Object store "${STORE_NAME}" created successfully.`);
+                }
+            };
+
+            request.onsuccess = (e) => {
+                const db = e.target.result;
+                
+                // Secondary fallback validation check before initiating transaction blocks
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    db.close();
+                    reject(new Error(`Object store "${STORE_NAME}" missing from schema after initialization.`));
+                    return;
+                }
+
+                const transaction = db.transaction([STORE_NAME], "readwrite");
+                const store = transaction.objectStore(STORE_NAME);
+                
+                store.clear(); 
+                store.put(targetProductFormData); 
+                
+                transaction.oncomplete = () => {
+                    // Close the database connection to prevent active locking patterns
+                    db.close(); 
+                    resolve();
+                };
+
+                transaction.onerror = (txError) => {
+                    db.close();
+                    reject(txError.target.error);
+                };
+            };
+
+            request.onerror = (e) => reject(e.target.error);
+        });
+    }
+
+    function readDataFromIDB() {
+        return new Promise((resolve) => {
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            request.onsuccess = (e) => {
+                const db = e.target.result;
+                
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                    db.close();
+                    console.warn(`[IDB Fallback] Store "${STORE_NAME}" missing during read phase. Using fallback object memory.`);
+                    resolve(targetProductFormData);
+                    return;
+                }
+
+                const transaction = db.transaction([STORE_NAME], "readonly");
+                const store = transaction.objectStore(STORE_NAME);
+                const getReq = store.get(DOCUMENT_KEY);
+                
+                getReq.onsuccess = () => {
+                    const result = getReq.result;
+                    db.close();
+                    resolve(result || targetProductFormData);
+                };
+                
+                getReq.onerror = () => {
+                    db.close();
+                    resolve(targetProductFormData);
+                };
+            };
+            request.onerror = () => resolve(targetProductFormData);
+        });
+    }
+
+    try {
+        await initAndSeedIDB();
+        console.log("%c[IDB] Isolated database configuration finalized and verified successfully.", "color: #00ff00; font-weight: bold;");
+    } catch (err) {
+        console.error("%c[IDB Initialization Failure]", "color: #ff0000; font-weight: bold;", err);
+    }
+
+    // ==========================================
+    // 2. SAPUI5 CORE CONTROL BINDING LAYER
+    // ==========================================
+    window.triggerMasterFormBinding = async function() {
+        console.log("[Hệ thống] Đang truy vấn dữ liệu Payload từ IndexedDB...");
+        const dbPayload = await readDataFromIDB();
+        
+        let allInputs = document.querySelectorAll(".sapMInputBaseInner");
+        if (!allInputs || allInputs.length === 0) {
+            console.error("[Hệ thống Lỗi] Không tìm thấy phần tử .sapMInputBaseInner nào trên DOM hiện tại.");
+            return;
+        }
+
+        console.log(`[Hệ thống] Tìm thấy ${allInputs.length} ô nhập liệu vật lý. Bắt đầu phân tích cấu trúc...`);
+        let mappedCount = 0;
+
+        allInputs.forEach((inputDom) => {
+            const parentDom = inputDom.closest(".sapMInput") || 
+                              inputDom.closest(".sapMComboBox") || 
+                              inputDom.closest(".sapMInputBase") || 
+                              inputDom.closest(".sapMCheckBox");
+            if (!parentDom) return;
+            
+            const ui5InputId = parentDom.id;
+            let ui5Control = null;
+
+            if (window.sap && window.sap.ui) {
+                if (typeof window.sap.ui.getCore === "function") {
+                    ui5Control = window.sap.ui.getCore().byId(ui5InputId);
+                }
+                if (!ui5Control && window.sap.ui.core && window.sap.ui.core.Element) {
+                    ui5Control = window.sap.ui.core.Element.registry.get(ui5InputId);
+                }
+            }
+
+            if (ui5Control) {
+                const bindingInfo = ui5Control.getBindingInfo("value") || 
+                                    ui5Control.getBindingInfo("selectedKey") || 
+                                    ui5Control.getBindingInfo("selected");
+                
+                if (bindingInfo && bindingInfo.parts && bindingInfo.parts[0]) {
+                    const techPathName = bindingInfo.parts[0].path;
+                    
+                    if (dbPayload[techPathName] !== undefined) {
+                        const targetValue = dbPayload[techPathName];
+
+                        if (typeof ui5Control.setValue === "function") {
+                            ui5Control.setValue(targetValue);
+                        } else if (typeof ui5Control.setSelectedKey === "function") {
+                            ui5Control.setSelectedKey(targetValue);
+                        } else if (typeof ui5Control.setSelected === "function") {
+                            ui5Control.setSelected(!!targetValue);
+                        }
+
+                        if (typeof ui5Control.fireChange === "function") {
+                            ui5Control.fireChange({ value: targetValue });
+                        }
+                        
+                        console.log(`%c[Khớp Metadata] Đã điền -> Trường: "${techPathName}" = "${targetValue}"`, "color: #00ff00;");
+                        mappedCount++;
+                    }
+                }
+            }
+        });
+
+        // ==========================================
+        // 3. PHYSICAL FORM INJECTION FALLBACK STRATEGY
+        // ==========================================
+        if (mappedCount === 0) {
+            console.warn("[Hệ thống Cảnh báo] Framework chặn đọc Metadata Binding Path. Chuyển cấu trúc sang ép dữ liệu trực tiếp theo thứ tự Form hiển thị.");
+            
+            const orderedValues = [
+                dbPayload["baseUnit"], dbPayload["division"], dbPayload["duplicationCheckKey"],
+                dbPayload["grossWeight"], dbPayload["industrySector"], dbPayload["isBatchManagementRequired"],
+                dbPayload["itemCategoryGroup"], dbPayload["materialVolume"], dbPayload["mdgCustom1"],
+                dbPayload["mdgCustom10"], dbPayload["mdgCustom11"], dbPayload["mdgCustom13"],
+                dbPayload["mdgCustom14"], dbPayload["dbPayload2"], dbPayload["mdgCustom3"],
+                dbPayload["mdgCustom4"], dbPayload["mdgCustom5"], dbPayload["mdgCustom6"],
+                dbPayload["mdgCustom7"], dbPayload["mdgCustom8"], dbPayload["mdgCustom9"],
+                dbPayload["netWeight"], dbPayload["packagingMaterialGroup"], dbPayload["product"],
+                dbPayload["productGroup"], dbPayload["productHierarchy"], dbPayload["productType"],
+                dbPayload["sizeOrDimensionText"], dbPayload["volumeUnit"], dbPayload["weightUnit"]
+            ];
+
+            let inputIndex = 0;
+            allInputs.forEach((inputDom) => {
+                const parentDom = inputDom.closest(".sapMInput") || 
+                                  inputDom.closest(".sapMComboBox") || 
+                                  inputDom.closest(".sapMInputBase");
+                if (!parentDom) return;
+                
+                const ui5InputId = parentDom.id;
+                let ui5Control = (window.sap && window.sap.ui && window.sap.ui.getCore && window.sap.ui.getCore().byId(ui5InputId)) || 
+                                 (window.sap && window.sap.ui && window.sap.ui.core && window.sap.ui.core.Element && window.sap.ui.core.Element.registry.get(ui5InputId));
+                
+                if (ui5Control && inputIndex < orderedValues.length) {
+                    const fallbackValue = orderedValues[inputIndex];
+                    
+                    if (typeof ui5Control.setValue === "function") {
+                        ui5Control.setValue(fallbackValue);
+                    }
+                    if (typeof ui5Control.fireChange === "function") {
+                        ui5Control.fireChange({ value: fallbackValue });
+                    }
+
+                    inputDom.value = fallbackValue;
+                    inputDom.dispatchEvent(new Event('input', { bubbles: true }));
+
+                    console.log(`%c[Khớp Vị trí] Đã ép giá trị vào ô Input thứ ${inputIndex + 1} (ID: ${ui5InputId}) -> "${fallbackValue}"`, "color: #facc00;");
+                    inputIndex++;
+                    mappedCount++;
+                }
+            });
+        }
+
+        console.log(`%c[Hoàn tất] Chu kỳ tiêm dữ liệu kết thúc. Đã xử lý thành công cho ${mappedCount} phần tử UI.`, "color: #00ff00; font-weight: bold;");
+    };
+
+    console.log("%c[Hệ thống] Đã cấu hình xong cấu trúc và thuật toán đồng bộ mới! Gõ lệnh: `triggerMasterFormBinding()`", "color: #facc00; font-weight: bold;");
+})();
+(async function() {
+    const DB_NAME = "SAPUI5_ProductMock_DB";
+    const STORE_NAME = "ProductEntity";
+    const DOCUMENT_KEY = "ProductFormPayload";
+
+    // ==========================================
+    // HÀM TOÀN CỤC CHỈ KÍCH HOẠT TRIGGER ĐỔ DATA LÊN FORM
+    // ==========================================
+    window.triggerMasterFormBinding = function() {
+        console.log("[UI Engine] Khởi động luồng đọc dữ liệu thần tốc từ IndexedDB hiện tại...");
+
+        const openRequest = indexedDB.open(DB_NAME);
+        
+        openRequest.onsuccess = function(e) {
+            const db = e.target.result;
+            
+            // Kiểm tra xem Store tồn tại trong DB hiện tại không để tránh crash hệ thống
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                console.error(`[Lỗi] Không tìm thấy Object Store "${STORE_NAME}" trong Database "${DB_NAME}".`);
+                db.close();
+                return;
+            }
+
+            const transaction = db.transaction([STORE_NAME], "readonly");
+            const store = transaction.objectStore(STORE_NAME);
+            const getRequest = store.get(DOCUMENT_KEY); // Truy vấn O(1) lấy Payload thực thể đơn
+
+            getRequest.onsuccess = function() {
+                const dbPayload = getRequest.result;
+                db.close(); // Đóng kết nối ngay khi lấy xong data để tối ưu bộ nhớ
+
+                if (!dbPayload) {
+                    console.error(`[Lỗi Dữ liệu] Khóa "${DOCUMENT_KEY}" trống hoặc chưa có dữ liệu nào được lưu dưới DB.`);
+                    return;
+                }
+
+                // Tóm tất cả các ô nhập liệu tiêu chuẩn của SAPUI5 trên màn hình hiển thị
+                let allInputs = document.querySelectorAll(".sapMInputBaseInner");
+                if (!allInputs || allInputs.length === 0) {
+                    console.error("[UI Engine Lỗi] Không tìm thấy thành phần đồ họa .sapMInputBaseInner nào trên Form hiện tại.");
+                    return;
+                }
+
+                console.log(`[UI Engine] Đang xử lý đối khớp dữ liệu cho ${allInputs.length} ô nhập liệu...`);
+                let mappedCount = 0;
+
+                allInputs.forEach((inputDom) => {
+                    // Truy tìm Container bọc ngoài của Control SAPUI5
+                    const parentDom = inputDom.closest(".sapMInput") || 
+                                      inputDom.closest(".sapMComboBox") || 
+                                      inputDom.closest(".sapMInputBase") || 
+                                      inputDom.closest(".sapMCheckBox");
+                    if (!parentDom) return;
+                    
+                    const ui5InputId = parentDom.id;
+                    let ui5Control = null;
+
+                    // Lấy instance điều khiển từ SAPUI5 Registry
+                    if (window.sap && window.sap.ui) {
+                        if (typeof window.sap.ui.getCore === "function") {
+                            ui5Control = window.sap.ui.getCore().byId(ui5InputId);
+                        }
+                        if (!ui5Control && window.sap.ui.core && window.sap.ui.core.Element) {
+                            ui5Control = window.sap.ui.core.Element.registry.get(ui5InputId);
+                        }
+                    }
+
+                    if (ui5Control) {
+                        // Trích xuất OData Binding Path
+                        const bindingInfo = ui5Control.getBindingInfo("value") || 
+                                            ui5Control.getBindingInfo("selectedKey") || 
+                                            ui5Control.getBindingInfo("selected");
+                        
+                        if (bindingInfo && bindingInfo.parts && bindingInfo.parts[0]) {
+                            const techPathName = bindingInfo.parts[0].path;
+                            
+                            // So khớp trực tiếp với thuộc tính trong Object Payload đã đọc từ IDB
+                            if (dbPayload[techPathName] !== undefined) {
+                                const targetValue = dbPayload[techPathName];
+
+                                if (typeof ui5Control.setValue === "function") {
+                                    ui5Control.setValue(targetValue);
+                                } else if (typeof ui5Control.setSelectedKey === "function") {
+                                    ui5Control.setSelectedKey(targetValue);
+                                } else if (typeof ui5Control.setSelected === "function") {
+                                    ui5Control.setSelected(!!targetValue);
+                                }
+
+                                // Ép Framework phát sự kiện thay đổi trạng thái đồng bộ
+                                if (typeof ui5Control.fireChange === "function") {
+                                    ui5Control.fireChange({ value: targetValue });
+                                }
+                                
+                                console.log(`%c[Metadata - OK] Điền thành công -> Trường: "${techPathName}" = "${targetValue}"`, "color: #00ff00;");
+                                mappedCount++;
+                            }
+                        }
+                    }
+                });
+
+                // ==========================================
+                // CHIẾN LƯỢC DỰ PHÒNG: ÉP CỨNG THEO VỊ TRÍ VẬT LÝ NẾU BINDING PATH BỊ KHÓA
+                // ==========================================
+                if (mappedCount === 0) {
+                    console.warn("[UI Engine Cảnh báo] Không đọc được Metadata Path. Tự động kích hoạt kịch bản tiêm theo vị trí Form vật lý.");
+                    
+                    const orderedValues = [
+                        dbPayload["baseUnit"], dbPayload["division"], dbPayload["duplicationCheckKey"],
+                        dbPayload["grossWeight"], dbPayload["industrySector"], dbPayload["isBatchManagementRequired"],
+                        dbPayload["itemCategoryGroup"], dbPayload["materialVolume"], dbPayload["mdgCustom1"],
+                        dbPayload["mdgCustom10"], dbPayload["mdgCustom11"], dbPayload["mdgCustom13"],
+                        dbPayload["mdgCustom14"], dbPayload["dbPayload2"], dbPayload["mdgCustom3"],
+                        dbPayload["mdgCustom4"], dbPayload["mdgCustom5"], dbPayload["mdgCustom6"],
+                        dbPayload["mdgCustom7"], dbPayload["mdgCustom8"], dbPayload["mdgCustom9"],
+                        dbPayload["netWeight"], dbPayload["packagingMaterialGroup"], dbPayload["product"],
+                        dbPayload["productGroup"], dbPayload["productHierarchy"], dbPayload["productType"],
+                        dbPayload["sizeOrDimensionText"], dbPayload["volumeUnit"], dbPayload["weightUnit"]
+                    ];
+
+                    let inputIndex = 0;
+                    allInputs.forEach((inputDom) => {
+                        const parentDom = inputDom.closest(".sapMInput") || 
+                                          inputDom.closest(".sapMComboBox") || 
+                                          inputDom.closest(".sapMInputBase");
+                        if (!parentDom) return;
+                        
+                        const ui5InputId = parentDom.id;
+                        let ui5Control = (window.sap && window.sap.ui && window.sap.ui.getCore && window.sap.ui.getCore().byId(ui5InputId)) || 
+                                         (window.sap && window.sap.ui && window.sap.ui.core && window.sap.ui.core.Element && window.sap.ui.core.Element.registry.get(ui5InputId));
+                        
+                        if (ui5Control && inputIndex < orderedValues.length) {
+                            const fallbackValue = orderedValues[inputIndex];
+                            
+                            if (typeof ui5Control.setValue === "function") ui5Control.setValue(fallbackValue);
+                            if (typeof ui5Control.fireChange === "function") ui5Control.fireChange({ value: fallbackValue });
+
+                            // Ép giá trị text thô hiển thị ngay trên DOM HTML
+                            inputDom.value = fallbackValue;
+                            inputDom.dispatchEvent(new Event('input', { bubbles: true }));
+
+                            console.log(`%c[Vị trí - OK] Ép thành công -> Ô thứ ${inputIndex + 1} (ID: ${ui5InputId}) = "${fallbackValue}"`, "color: #facc00;");
+                            inputIndex++;
+                            mappedCount++;
+                        }
+                    });
+                }
+
+                console.log(`%c[UI Engine Hoàn tất] Đã xử lý xong dữ liệu cho ${mappedCount} phần tử UI từ bộ nhớ IndexedDB có sẵn.`, "color: #00ff00; font-size: 13px; font-weight: bold;");
+            };
+
+            getRequest.onerror = function(err) {
+                console.error("[Lỗi] Không thể truy vấn bản ghi payload từ Object Store:", err.target.error);
+                db.close();
+            };
+        };
+
+        openRequest.onerror = function(err) {
+            console.error("[Lỗi] Không thể mở kết nối tới IndexedDB hiện tại của trình duyệt:", err.target.error);
+        };
+    };
+
+    console.log("%c[Hệ thống] Hàm trigger độc lập `triggerMasterFormBinding()` đã được nạp và sẵn sàng thực thi!", "color: #facc00; font-weight: bold;");
+})();
+(async function() {
+    const DB_NAME = "SAPUI5_ProductMock_DB";
+    const STORE_NAME = "ProductEntity";
+    const DOCUMENT_KEY = "ProductFormPayload";
+
+    // ==========================================
+    // HÀM TOÀN CỤC: CẬP NHẬT HOẶC SỬA ĐỔI DỮ LIỆU TRONG DB
+    // ==========================================
+    window.updateProductDB = function(newData = {}) {
+        if (typeof newData !== "object" || newData === null || Array.isArray(newData)) {
+            console.error("[Lỗi Cập nhật] Dữ liệu truyền vào hàm updateProductDB phải là một Object hợp lệ.");
+            return;
+        }
+
+        console.log("[Hạ tầng DB] Mở kết nối IndexedDB để chuẩn bị cập nhật dữ liệu...");
+        const openRequest = indexedDB.open(DB_NAME);
+
+        openRequest.onsuccess = function(e) {
+            const db = e.target.result;
+
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+                console.error(`[Lỗi Hệ thống] Không tìm thấy Object Store "${STORE_NAME}". Vui lòng chạy script khởi tạo trước.`);
+                db.close();
+                return;
+            }
+
+            // Bước 1: Đọc dữ liệu hiện tại lên để làm nền (tránh mất các trường không truyền vào)
+            const readTransaction = db.transaction([STORE_NAME], "readonly");
+            const storeRead = readTransaction.objectStore(STORE_NAME);
+            const getReq = storeRead.get(DOCUMENT_KEY);
+
+            getReq.onsuccess = function() {
+                const currentPayload = getReq.result || { id: DOCUMENT_KEY };
+                
+                // Bước 2: Hòa trộn dữ liệu cũ với các trường thay đổi mới (Deep Merge cấp 1)
+                // Ép giữ nguyên khóa định danh chính để không lệch Payload
+                const updatedPayload = {
+                    ...currentPayload,
+                    ...newData,
+                    id: DOCUMENT_KEY 
+                };
+
+                // Bước 3: Khởi tạo Transaction ghi để ghi đè dữ liệu mới xuống
+                const writeTransaction = db.transaction([STORE_NAME], "readwrite");
+                const storeWrite = writeTransaction.objectStore(STORE_NAME);
+                const putReq = storeWrite.put(updatedPayload);
+
+                putReq.onsuccess = function() {
+                    console.log("%c[DB Update] Lệnh put() đã được xếp hàng thực thi thành công.", "color: #facc00;");
+                };
+
+                putReq.onerror = function(err) {
+                    console.error("[DB Update Lỗi] Thao tác put() thất bại:", err.target.error);
+                };
+
+                // Bước 4: Đóng kết nối an toàn khi luồng giao dịch ghi hoàn tất hoàn toàn
+                writeTransaction.oncomplete = function() {
+                    console.log("%c[Hạ tầng DB - Thành công] Đã cập nhật và đồng bộ hóa vĩnh viễn dữ liệu mới vào IndexedDB!", "color: #00ff00; font-weight: bold;");
+                    db.close();
+                };
+
+                writeTransaction.onerror = function(err) {
+                    console.error("[Hạ tầng DB - Lỗi] Giao dịch ghi bị hủy bỏ (Aborted):", err.target.error);
+                    db.close();
+                };
+            };
+
+            getReq.onerror = function(err) {
+                console.error("[Lỗi Đọc Nền] Không thể đọc trạng thái hiện tại dưới DB:", err.target.error);
+                db.close();
+            };
+        };
+
+        openRequest.onerror = function(err) {
+            console.error("[Lỗi Kết nối] Không thể mở kết nối tới IndexedDB:", err.target.error);
+        };
+    };
+
+    console.log("%c[Hệ thống] Hàm cập nhật dữ liệu độc lập `updateProductDB(newData)` đã sẵn sàng!", "color: #facc00; font-weight: bold;");
+})();
+window.getEntitySchema = function (){
+const req = indexedDB.open("SAPUI5_ProductMock_DB");
+    req.onsuccess = (event) => {
+        const db = event.target.result;
+
+        const tx = db.transaction("ProductEntity", "readonly");
+        const store = tx.objectStore("ProductEntity");
+
+        const getAllReq = store.getAll();
+
+        getAllReq.onsuccess = () => {
+            console.table(getAllReq.result);
+        };
+    };	
+}
+
+window.getDBSize = async function () {
+    const TARGET_DB = "SAPUI5_ProductMock_DB";
+    const TARGET_STORE = "ProductEntity";
+
+    function getStoreDataSize(dbName, storeName) {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open(dbName);
+            
+            request.onsuccess = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(storeName)) {
+                    db.close();
+                    return reject(`[Error] Store "${storeName}" not found in schema.`);
+                }
+
+                const transaction = db.transaction([storeName], "readonly");
+                const store = transaction.objectStore(storeName);
+                const getAllReq = store.getAll();
+
+                getAllReq.onsuccess = () => {
+                    const data = getAllReq.result;
+                    db.close();
+                    
+                    if (data.length === 0) {
+                        return resolve({ records: 0, bytes: 0, kb: "0.00 KB" });
+                    }
+
+                    // System Hack: Pass the raw data structure into a Binary Blob allocation 
+                    // to compute the genuine network/disk equivalent payload size.
+                    const binaryBlob = new Blob([JSON.stringify(data)], { type: "application/json" });
+                    
+                    resolve({
+                        records: data.length,
+                        bytes: binaryBlob.size,
+                        kb: (binaryBlob.size / 1024).toFixed(2) + " KB",
+                        mb: (binaryBlob.size / (1024 * 1024)).toFixed(4) + " MB"
+                    });
+                };
+
+                getAllReq.onerror = () => { db.close(); reject(getAllReq.error); };
+            };
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    try {
+        console.log(`[Profiler] Analyzing isolated storage dimensions for "${TARGET_STORE}"...`);
+        const report = await getStoreDataSize(TARGET_DB, TARGET_STORE);
+        
+        console.log("%c=== ISOLATED INDEXEDDB METRICS ===", "color: #facc00; font-weight: bold;");
+        console.table(report);
+    } catch (err) {
+        console.error("%c[Profiler Error]", "color: #ff0000;", err);
+    }
+}

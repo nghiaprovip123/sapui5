@@ -1,0 +1,15 @@
+window.getEntitySchema = function (){
+const req = indexedDB.open("SAPUI5_ProductMock_DB");
+    req.onsuccess = (event) => {
+        const db = event.target.result;
+
+        const tx = db.transaction("ProductEntity", "readonly");
+        const store = tx.objectStore("ProductEntity");
+
+        const getAllReq = store.getAll();
+
+        getAllReq.onsuccess = () => {
+            console.table(getAllReq.result);
+        };
+    };	
+}
